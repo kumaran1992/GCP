@@ -1,6 +1,6 @@
 import random
 from datetime import datetime, timedelta
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Tuple
 import uuid
 
 from models.schemas import (
@@ -32,41 +32,68 @@ class SampleDataGenerator:
         "timeout", "rate_limit", "invalid_response", "quota_exceeded"
     ]
     
+    REQUEST_TYPES = [
+        ("cost_query", [AgentType.COORDINATOR, AgentType.COST_ANALYSIS]),
+        ("resource_query", [AgentType.COORDINATOR, AgentType.RESOURCE_MONITORING]),
+        ("billing_query", [AgentType.COORDINATOR, AgentType.BILLING]),
+        ("full_analysis", [AgentType.COORDINATOR, AgentType.COST_ANALYSIS, AgentType.RESOURCE_MONITORING, AgentType.BILLING]),
+    ]
+    
     def __init__(self, seed: int = 42):
         random.seed(seed)
     
-    def generate_cost_events(
+    def _generate_request_events(
         self,
-        num_events: int = 1000,
-        days_back: int = 30
+        trace_id: str,
+        request_id: str,
+        user_id: str,
+        timestamp: datetime,
+        request_type: str,
+        agents: List[AgentType]
     ) -> List[CostEvent]:
         events = []
-        base_time = datetime.utcnow() - timedelta(days=days_back)
+        coordinator_span_id = str(uuid.uuid4())
         
-        for i in range(num_events):
-            timestamp = base_time + timedelta(
-                days=random.randint(0, days_back),
-                hours=random.randint(0, 23),
-                minutes=random.randint(0, 59)
-            )
-            
-            trace_id = str(uuid.uuid4())
-            user_id = random.choice(self.USERS)
-            agent_type = random.choice(list(AgentType))
+        coord_event = CostEvent(
+            trace_id=trace_id,
+            span_id=coordinator_span_id,
+            parent_span_id=None,
+            timestamp=timestamp,
+            agent_type=AgentType.COORDINATOR,
+            user_id=user_id,
+            request_id=request_id,
+            model_info=None,
+            token_usage=None,
+            gcp_service=GCPService.AGENT_ENGINE,
+            gcp_cost_usd=random.uniform(0.0001, 0.001),
+            latency_ms=random.uniform(5, 20),
+            execution_time_ms=random.uniform(10, 30),
+            error_type=None,
+            retry_count=0,
+            fallback_used=False,
+            metadata={"request_type": request_type, "routed_agents": [a.value for a in agents[1:]]}
+        )
+        events.append(coord_event)
+        
+        current_time = timestamp + timedelta(milliseconds=coord_event.latency_ms)
+        
+        for agent_type in agents[1:]:
+            child_span_id = str(uuid.uuid4())
             model_name, model_version = random.choice(self.MODELS)
-            gcp_service = random.choice(list(GCPService))
+            gcp_service = self._get_service_for_agent(agent_type)
             error_type = random.choice(self.ERROR_TYPES)
             
             prompt_tokens = random.randint(100, 2000)
             completion_tokens = random.randint(50, 1500)
             
-            event = CostEvent(
+            agent_event = CostEvent(
                 trace_id=trace_id,
-                span_id=str(uuid.uuid4()),
-                timestamp=timestamp,
+                span_id=child_span_id,
+                parent_span_id=coordinator_span_id,
+                timestamp=current_time,
                 agent_type=agent_type,
                 user_id=user_id,
-                request_id=str(uuid.uuid4()),
+                request_id=request_id,
                 model_info=ModelInfo(
                     model_name=model_name,
                     model_version=model_version,
@@ -79,8 +106,8 @@ class SampleDataGenerator:
                 ),
                 gcp_service=gcp_service,
                 gcp_cost_usd=random.uniform(0.001, 0.05),
-                latency_ms=random.uniform(100, 5000),
-                execution_time_ms=random.uniform(150, 6000),
+                latency_ms=random.uniform(100, 3000),
+                execution_time_ms=random.uniform(150, 4000),
                 error_type=error_type,
                 retry_count=random.randint(0, 2) if error_type else 0,
                 fallback_used=random.choice([True, False]) if error_type else False,
@@ -88,9 +115,55 @@ class SampleDataGenerator:
                     {"name": f"tool_{j}", "latency_ms": random.uniform(10, 100)}
                     for j in range(random.randint(0, 3))
                 ],
-                metadata={"batch_id": i // 100}
+                metadata={"agent_order": agents.index(agent_type)}
             )
-            events.append(event)
+            events.append(agent_event)
+            
+            current_time = current_time + timedelta(milliseconds=agent_event.latency_ms)
+        
+        return events
+    
+    def _get_service_for_agent(self, agent_type: AgentType) -> GCPService:
+        mapping = {
+            AgentType.COORDINATOR: GCPService.AGENT_ENGINE,
+            AgentType.COST_ANALYSIS: GCPService.VERTEX_AI,
+            AgentType.RESOURCE_MONITORING: GCPService.CLOUD_RUN,
+            AgentType.BILLING: GCPService.BIGQUERY,
+        }
+        return mapping.get(agent_type, random.choice(list(GCPService)))
+    
+    def generate_cost_events(
+        self,
+        num_events: int = 1000,
+        days_back: int = 30
+    ) -> List[CostEvent]:
+        events = []
+        base_time = datetime.utcnow() - timedelta(days=days_back)
+        
+        num_requests = num_events // 3
+        
+        for i in range(num_requests):
+            timestamp = base_time + timedelta(
+                days=random.randint(0, days_back),
+                hours=random.randint(0, 23),
+                minutes=random.randint(0, 59),
+                seconds=random.randint(0, 59)
+            )
+            
+            trace_id = str(uuid.uuid4())
+            request_id = str(uuid.uuid4())
+            user_id = random.choice(self.USERS)
+            request_type, agents = random.choice(self.REQUEST_TYPES)
+            
+            request_events = self._generate_request_events(
+                trace_id=trace_id,
+                request_id=request_id,
+                user_id=user_id,
+                timestamp=timestamp,
+                request_type=request_type,
+                agents=agents
+            )
+            events.extend(request_events)
         
         return sorted(events, key=lambda e: e.timestamp)
     
@@ -146,6 +219,8 @@ class SampleDataGenerator:
                 key = event.model_info.model_name if event.model_info else "unknown"
             elif dimension == "service":
                 key = event.gcp_service.value if event.gcp_service else "unknown"
+            elif dimension == "trace":
+                key = event.trace_id
             else:
                 key = "unknown"
             
@@ -153,6 +228,48 @@ class SampleDataGenerator:
             result[key] = result.get(key, 0.0) + cost
         
         return result
+    
+    def aggregate_by_trace(
+        self,
+        events: List[CostEvent]
+    ) -> Dict[str, Dict[str, Any]]:
+        traces: Dict[str, Dict[str, Any]] = {}
+        
+        for event in events:
+            if event.trace_id not in traces:
+                traces[event.trace_id] = {
+                    "user_id": event.user_id,
+                    "request_id": event.request_id,
+                    "agents_involved": set(),
+                    "total_cost": 0.0,
+                    "total_tokens": 0,
+                    "events": [],
+                    "has_error": False,
+                    "start_time": event.timestamp,
+                    "end_time": event.timestamp
+                }
+            
+            trace = traces[event.trace_id]
+            trace["agents_involved"].add(event.agent_type.value)
+            trace["total_cost"] += self._calculate_event_cost(event)
+            trace["events"].append(event)
+            
+            if event.token_usage:
+                trace["total_tokens"] += event.token_usage.total_tokens
+            
+            if event.error_type:
+                trace["has_error"] = True
+            
+            if event.timestamp < trace["start_time"]:
+                trace["start_time"] = event.timestamp
+            if event.timestamp > trace["end_time"]:
+                trace["end_time"] = event.timestamp
+        
+        for trace_id, trace in traces.items():
+            trace["agents_involved"] = list(trace["agents_involved"])
+            trace["duration_ms"] = (trace["end_time"] - trace["start_time"]).total_seconds() * 1000
+        
+        return traces
     
     def calculate_metrics(
         self,
@@ -166,18 +283,21 @@ class SampleDataGenerator:
         latencies = [e.latency_ms for e in events]
         errors = [e for e in events if e.error_type]
         
+        traces = self.aggregate_by_trace(events)
+        
         return {
-            "total_requests": len(events),
+            "total_requests": len(traces),
+            "total_events": len(events),
             "total_cost_usd": round(total_cost, 4),
             "total_tokens": total_tokens,
-            "avg_tokens_per_request": round(total_tokens / len(events), 1) if events else 0,
-            "avg_cost_per_request": round(total_cost / len(events), 6) if events else 0,
+            "avg_tokens_per_request": round(total_tokens / len(traces), 1) if traces else 0,
+            "avg_cost_per_request": round(total_cost / len(traces), 6) if traces else 0,
             "avg_latency_ms": round(sum(latencies) / len(latencies), 2) if latencies else 0,
             "p95_latency_ms": round(sorted(latencies)[int(len(latencies) * 0.95)], 2) if latencies else 0,
             "error_count": len(errors),
-            "error_rate": round(len(errors) / len(events) * 100, 2) if events else 0,
+            "error_rate": round(len([t for t in traces.values() if t["has_error"]]) / len(traces) * 100, 2) if traces else 0,
             "unique_users": len(set(e.user_id for e in events)),
-            "unique_traces": len(set(e.trace_id for e in events))
+            "unique_traces": len(traces)
         }
     
     def generate_alerts(
