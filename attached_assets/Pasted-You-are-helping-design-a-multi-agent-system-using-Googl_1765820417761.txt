@@ -1,0 +1,37 @@
+You are helping design a multi-agent system using Google’s Agent Development Kit (ADK). The system must focus on cost tracking of each service in GCP like agent enginee,artifact registry,vertex ai ,cloud run, resource utilization, accurate per-agent billing, and providing a real-time monitoring dashboard built with Streamlit.
+Please do the following:
+Propose a multi-agent architecture, including:
+A coordinator (or orchestrator) agent that routes requests and aggregates results.
+Specialized agents for:
+Cost analysis and token accounting.
+Resource utilization monitoring (models, tools, latency, concurrency).
+Billing and invoice generation.
+Define the role and responsibilities of each agent, including:
+What inputs they take (e.g., user request, trace IDs, model usage stats, cost configuration).
+What outputs they produce (e.g., enriched traces, cost records, billing summaries, alerts).
+Specify what data each agent should log for cost and resource tracking, including at least:
+Token usage (prompt, completion, total) per model call.
+Model name and version used.
+Latency and overall execution time per request and per agent.
+Error types, retry counts, and fallback decisions.
+User identifiers, request identifiers, and correlation/trace IDs.
+Any tool or external API calls made and their cost/latency, if applicable.
+Describe how traces and metadata should be structured so that billing can be computed reliably per agent and per user request, including:
+A consistent trace ID / span ID schema that links all agent calls for a single user request.
+A standardized cost event format (fields, types, required metadata).
+How to aggregate events into per-agent and per-user billing records.
+Suggest validation checks and guardrails to ensure that billing numbers are accurate, auditable, and robust to failures, such as:
+Cross-checking token counts against provider usage APIs.
+Detecting missing or inconsistent cost events in traces.
+Handling partial failures and retries without double-counting.
+Threshold-based alerts when cost or error rates spike abnormally.
+Recommend strategies to reduce overall cost while maintaining answer quality and system reliability, such as:
+Model selection and routing policies (e.g., using cheaper models for simple tasks and premium models only when needed).
+Caching of frequent responses or intermediate computations.
+Early-stopping, truncation, or summarization strategies to reduce token usage.
+Adaptive timeouts, batching, or concurrency limits.
+Design a Streamlit-based dashboard for observability and billing, including:
+Key pages and views (e.g., global overview, per-agent metrics, per-user billing, error and anomaly view).
+Core charts, tables, and KPIs to display (e.g., total cost over time, cost by agent, latency distributions, error rates, top expensive users or endpoints).
+How the dashboard should consume data from the ADK traces, logs, and billing records.
+Recommended filters (date range, agent, model, user, request type) and drill-down capabilities.
