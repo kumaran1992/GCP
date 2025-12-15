@@ -361,7 +361,7 @@ class SampleDataGenerator:
         
         agent_costs = self.aggregate_by_dimension(events, "agent")
         if agent_costs:
-            highest_cost_agent = max(agent_costs, key=agent_costs.get)
+            highest_cost_agent = max(agent_costs.keys(), key=lambda k: agent_costs[k])
             recommendations.append(CostOptimizationRecommendation(
                 category="caching",
                 title=f"Implement response caching for {highest_cost_agent}",
